@@ -6,9 +6,9 @@ are folded to clock hours, and bills collapse to one point per calendar month.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Protocol
 
 from .const import DOMAIN
@@ -22,25 +22,28 @@ class HasStart(Protocol):
     def start(self) -> datetime: ...
 
 
-def unimported[Started: HasStart](
-    points: Sequence[Started], imported_through: datetime | None
+def changed_points[Started: HasStart](
+    points: Sequence[Started],
+    imported: Mapping[datetime, float],
+    value: Callable[[Started], float],
 ) -> list[Started]:
-    """The points the recorder does not have yet.
+    """New or revised values, including late points behind the latest timestamp.
 
-    Every poll recomputes the whole series from the loaded window, so without
-    this filter the poll would rewrite all of it on every cycle. The recorder
-    keys a row by (statistic id, start), so the rewrite is invisible work, not
-    a wrong number, and filtering keeps one series to the readings that are
-    actually new.
+    SP publishes AMI in delayed batches. A midnight daily fallback can arrive
+    before the previous evening's half-hours, so a timestamp watermark loses
+    those hours. Comparing the emitted values also picks up a completed hour
+    and every downstream cumulative total affected by a historical correction.
 
-    ``imported_through`` is the caller's in-memory record of the last start it
-    sent, which starts empty on every Home Assistant restart: the first import
-    after one is the whole series. Nothing here reads the recorder back to
-    discover what is already there.
+    The caller remembers the loaded window and one predecessor after submitting
+    the recorder job. An empty cache sends the whole window; the electricity
+    caller seeds it from recorder history on load. Unchanged polls enqueue
+    nothing. The submission cache is not a recorder acknowledgement.
     """
-    if imported_through is None:
-        return list(points)
-    return [point for point in points if point.start > imported_through]
+    return [
+        point
+        for point in points
+        if point.start not in imported or value(point) != imported[point.start]
+    ]
 
 
 @dataclass(frozen=True)
@@ -85,6 +88,48 @@ def cumulative_points(
         else:
             points.append(CumulativePoint(start=hour, cumulative=total))
     return points
+
+
+def reconciled_cumulative_points(
+    periods: tuple[PeriodReading, ...],
+    imported: Mapping[datetime, float],
+    daily_days: set[date],
+) -> list[CumulativePoint]:
+    """Keep recorded hourly detail when the API window rolls back to daily.
+
+    Daily totals and hourly readings share midnight as their first timestamp.
+    Overwriting that hourly row with a whole day's total makes the following
+    hour negative. Reuse the recorded hourly *increments* on those days instead;
+    earlier corrections still flow into their new cumulative totals.
+
+    One predecessor anchors the cumulative origin when the loaded window loses
+    its oldest periods. Without it, a rolling window would reset the recorder's
+    sums even though the physical meter did not reset.
+    """
+    if not periods:
+        return []
+    ordered = sorted(periods, key=lambda item: item.start)
+    first = ordered[0].start.astimezone(UTC)
+    previous = sorted(imported.items())
+    total = next((value for start, value in reversed(previous) if start < first), 0.0)
+    finer: dict[date, list[PeriodReading]] = {}
+    previous_sum = 0.0
+    for start, value in previous:
+        day = start.astimezone(SG_TZ).date()
+        if day in daily_days:
+            finer.setdefault(day, []).append(
+                PeriodReading(start=start, amount=value - previous_sum)
+            )
+        previous_sum = value
+
+    resolved: list[PeriodReading] = []
+    for item in ordered:
+        recorded = finer.get(item.start.astimezone(SG_TZ).date(), [])
+        resolved.extend(recorded if len(recorded) > 1 else (item,))
+    return [
+        CumulativePoint(start=point.start, cumulative=total + point.cumulative)
+        for point in cumulative_points(resolved)
+    ]
 
 
 def trim_unreported(periods: tuple[PeriodReading, ...]) -> tuple[PeriodReading, ...]:
