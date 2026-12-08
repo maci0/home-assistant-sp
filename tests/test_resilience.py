@@ -62,7 +62,7 @@ class FailingPathTransport(FixtureTransport):
     """Fixture transport where one path raises the way urlopen would."""
 
     def __init__(self, path: str, **kwargs: object) -> None:
-        super().__init__(**kwargs)  # type: ignore[arg-type]
+        super().__init__(**kwargs)  # ty: ignore[invalid-argument-type]
         self.failing_path = path
 
     def request(
@@ -370,9 +370,6 @@ class _FakeResponse(BytesIO):
 
     def __enter__(self) -> _FakeResponse:
         return self
-
-    def __exit__(self, *exc: object) -> None:
-        self.close()
 
 
 def test_urllib_transport_records_the_call_at_debug(

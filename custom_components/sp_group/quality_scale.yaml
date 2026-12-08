@@ -85,4 +85,4 @@ rules:
     comment: Client is stdlib urllib, not aiohttp.
   strict-typing:
     status: exempt
-    comment: client, mapper, const, and history are mypy strict. HA-bound modules use ignore-errors because Home Assistant is not a test dependency.
+    comment: ty checks the integration. Home Assistant modules are allowed to be unresolved because Home Assistant is supplied by the host.

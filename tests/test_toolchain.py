@@ -1,6 +1,6 @@
 """One Python version, one uv version: every place that names them agrees.
 
-Nothing forces ``.python-version``, ``requires-python``, the mypy target and
+Nothing forces ``.python-version``, ``requires-python``, the ty target and
 the ruff target to move together, so a bump in one leaves the others checking
 against a release the build no longer uses. These fail on the disagreement
 instead.
@@ -33,7 +33,7 @@ def _declared_python_versions() -> dict[str, str]:
     return {
         ".python-version": PINNED,
         "requires-python": REQUIRES_PYTHON.group(1),
-        "tool.mypy.python_version": PYPROJECT["tool"]["mypy"]["python_version"],
+        "tool.ty.environment.python-version": PYPROJECT["tool"]["ty"]["environment"]["python-version"],
         "tool.ruff.target-version": f"{RUFF_TARGET.group(1)}.{RUFF_TARGET.group(2)}",
     }
 

@@ -188,7 +188,7 @@ automation:
 uv sync --extra dev --locked
 uv run ruff check custom_components tests scripts
 uv run ruff format --check custom_components tests scripts
-uv run mypy
+uv run --locked ty check
 uv run pytest
 uv run python scripts/launch_client.py
 ```
@@ -202,7 +202,7 @@ intentionally changing dependencies, then commit the updated `uv.lock`.
 
 uv refuses to run outside the range `pyproject.toml` declares, and the
 workflow installs the floor of that range. `.python-version` names the
-interpreter uv builds the environment with; `requires-python`, the mypy target
+interpreter uv builds the environment with; `requires-python`, the ty target
 and the ruff target have to agree with it, which `tests/test_toolchain.py`
 checks.
 

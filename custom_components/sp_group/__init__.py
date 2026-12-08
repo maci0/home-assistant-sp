@@ -7,7 +7,6 @@ tests exercise the client, mapper, and history modules without homeassistant
 installed. ``const`` has no homeassistant dependency and is imported here.
 """
 
-# mypy: ignore-errors
 
 from __future__ import annotations
 
