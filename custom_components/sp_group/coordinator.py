@@ -7,7 +7,7 @@ import logging
 import time
 from collections.abc import Callable, Sequence
 from contextlib import suppress
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import TypeVar
 
 from homeassistant.config_entries import ConfigEntry
@@ -42,18 +42,19 @@ from .const import (
 from .history import (
     CumulativePoint,
     HasStart,
+    changed_points,
     cost_points,
     cumulative_points,
     external_statistic_id,
     monthly_bill_points,
-    unimported,
+    reconciled_cumulative_points,
 )
 from .mapper import (
     SensorSpec,
     UsageViewCache,
     extra_attributes,
 )
-from .models import PeriodReading, UsageReadings
+from .models import SG_TZ, PeriodReading, UsageReadings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,7 +96,8 @@ class SpGroupCoordinator(DataUpdateCoordinator[UsageReadings]):
         self._stats_stopped = False
         self._imported_price: float | None = None
         self._imported_premise: str | None = None
-        self._imported_points: dict[str, datetime] = {}
+        self._imported_points: dict[str, dict[datetime, float]] = {}
+        self._electricity_history_loaded = False
         self._spec_cache = UsageViewCache()
         self._now = self.client.clock.now()
 
@@ -259,16 +261,54 @@ class SpGroupCoordinator(DataUpdateCoordinator[UsageReadings]):
                     "failed to import billed statistics for %s", self.entry.title
                 )
 
-    def _imported_through(self, premise_id: str) -> dict[str, datetime]:
-        """The newest start already written per statistic id for this premise.
-
-        Dropped when the premise changes so a re-auth against another account
-        cannot leave the previous one's keys behind.
-        """
+    def _imported_values(self, premise_id: str) -> dict[str, dict[datetime, float]]:
+        """Last submitted values per series, reset when the premise changes."""
         if self._imported_premise != premise_id:
             self._imported_premise = premise_id
             self._imported_points = {}
+            self._electricity_history_loaded = False
         return self._imported_points
+
+    async def _async_load_electricity_history(
+        self, premise_id: str, first: datetime
+    ) -> None:
+        """Seed reconciliation once, including archived hours and one predecessor.
+
+        A reload must not replace archived hourly rows with daily totals just
+        because those hours no longer fit in SP's half-hour window. Read via
+        the recorder executor/API, never directly through its database.
+        """
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.statistics import (
+            statistics_during_period,
+        )
+
+        imported = self._imported_values(premise_id)
+        if self._electricity_history_loaded:
+            return
+        statistic_id = external_statistic_id(premise_id, SENSOR_KEY_ELECTRICITY)
+        history = await get_instance(self.hass).async_add_executor_job(
+            statistics_during_period,
+            self.hass,
+            datetime(1970, 1, 1, tzinfo=UTC),
+            self.now + timedelta(days=1),
+            {statistic_id},
+            "hour",
+            None,
+            {"sum"},
+        )
+        values = {
+            datetime.fromtimestamp(row["start"], UTC): float(row["sum"])
+            for row in history.get(statistic_id, [])
+            if row.get("sum") is not None
+        }
+        predecessor = max((start for start in values if start < first), default=None)
+        imported[statistic_id] = {
+            start: value
+            for start, value in values.items()
+            if start >= first or start == predecessor
+        }
+        self._electricity_history_loaded = True
 
     def _add_external_statistics(
         self,
@@ -278,21 +318,31 @@ class SpGroupCoordinator(DataUpdateCoordinator[UsageReadings]):
         points: Sequence[_PointT],
         value: Callable[[_PointT], float],
     ) -> None:
-        """Write the points the recorder has not seen yet, then remember the last."""
+        """Submit new and corrected points, then remember this loaded window."""
         from homeassistant.components.recorder.statistics import (
             async_add_external_statistics,
         )
 
-        imported = self._imported_through(premise_id)
-        fresh = unimported(points, imported.get(statistic_id))
-        if not fresh:
+        if not points:
             return
-        stats = [
-            {"start": point.start, "state": value(point), "sum": value(point)}
-            for point in fresh
-        ]
-        async_add_external_statistics(self.hass, metadata, stats)
-        imported[statistic_id] = fresh[-1].start
+        imported = self._imported_values(premise_id)
+        previous = imported.get(statistic_id, {})
+        fresh = changed_points(points, previous, value)
+        if fresh:
+            stats = [
+                {"start": point.start, "state": value(point), "sum": value(point)}
+                for point in fresh
+            ]
+            async_add_external_statistics(self.hass, metadata, stats)
+        # Keep the loaded window and one predecessor to anchor rolling sums.
+        # A synchronous submission failure leaves the old cache intact to retry.
+        predecessor = max(
+            (start for start in previous if start < points[0].start), default=None
+        )
+        snapshot = {point.start: value(point) for point in points}
+        if predecessor is not None:
+            snapshot[predecessor] = previous[predecessor]
+        imported[statistic_id] = snapshot
 
     async def _async_import_billed_history(self, usage: UsageReadings) -> None:
         from homeassistant.components.recorder.models.statistics import (
@@ -314,11 +364,26 @@ class SpGroupCoordinator(DataUpdateCoordinator[UsageReadings]):
 
         price = self.electricity_price
         if usage.electricity is not None:
-            periods = self._spec_cache.view(usage, self.now).graph
-            points = cumulative_points(
-                periods if periods else usage.electricity.periods
-            )
-            if points:
+            view = self._spec_cache.view(usage, self.now)
+            periods = view.graph or usage.electricity.periods
+            if periods:
+                await self._async_load_electricity_history(
+                    usage.premise_id, min(item.start for item in periods)
+                )
+                hourly_days = {
+                    item.start.astimezone(SG_TZ).date() for item in view.slots
+                }
+                daily_days = {
+                    item.start.astimezone(SG_TZ).date() for item in usage.ami_daily
+                } - hourly_days
+                points = reconciled_cumulative_points(
+                    periods,
+                    self._imported_values(usage.premise_id).get(
+                        external_statistic_id(usage.premise_id, SENSOR_KEY_ELECTRICITY),
+                        {},
+                    ),
+                    daily_days,
+                )
                 self._add_external_statistics(
                     usage.premise_id,
                     external_statistic_id(usage.premise_id, SENSOR_KEY_ELECTRICITY),
@@ -338,10 +403,10 @@ class SpGroupCoordinator(DataUpdateCoordinator[UsageReadings]):
                     # The cost series is a cumulative product of the price, so a
                     # new price has to reach the points already written. The
                     # recorder overwrites a row it already holds, so dropping
-                    # the watermark re-sends the whole series at the new price;
+                    # the value cache re-sends the whole series at the new price;
                     # keeping it left the loaded window on the old price and
                     # repriced only what came after.
-                    self._imported_through(usage.premise_id).pop(cost_id, None)
+                    self._imported_values(usage.premise_id).pop(cost_id, None)
                 if price is not None:
                     self._add_external_statistics(
                         usage.premise_id,
