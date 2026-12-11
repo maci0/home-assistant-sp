@@ -309,7 +309,7 @@ def parse_electricity_price_input(raw: object) -> float | None:
     if raw is None or raw == "":
         return None
     price = parse_electricity_price(raw)
-    if price is None and float(raw) < 0:  # type: ignore[arg-type]
+    if price is None and float(raw) < 0:  # ty: ignore[invalid-argument-type]
         raise ValueError(f"{CONF_ELECTRICITY_PRICE} must not be negative, got {raw!r}")
     return price
 

@@ -20,7 +20,7 @@ import math
 import ssl
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -146,7 +146,7 @@ POLL_FANOUT_WORKERS = 8
 
 
 @contextmanager
-def _poll_pool(width: int) -> Iterator[ThreadPoolExecutor]:
+def _poll_pool(width: int) -> Generator[ThreadPoolExecutor]:
     """A pool sized to one poll's fan-out, joined before the poll returns.
 
     A poll is roughly twenty sequential HTTPS calls spread over five hosts, and
