@@ -1,4 +1,9 @@
-# SP Group for Home Assistant
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" alt="SP Group for Home Assistant" width="420">
+  </picture>
+</h1>
 
 [![hacs](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
 [![GitHub release](https://img.shields.io/github/v/release/maci0/home-assistant-sp)](https://github.com/maci0/home-assistant-sp/releases)
