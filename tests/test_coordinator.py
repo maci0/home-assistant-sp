@@ -30,7 +30,7 @@ class CoordinatorImportTests(unittest.TestCase):
         self.coordinator._imported_points = {}
         self.hour = datetime(2026, 11, 30, 15, tzinfo=UTC)
         self.statistic_id = "sp_group:fixture_electricity"
-        self.metadata = {"statistic_id": self.statistic_id}
+        self.metadata: dict[str, object] = {"statistic_id": self.statistic_id}
         self.submit_patch = patch(
             "homeassistant.components.recorder.statistics.async_add_external_statistics"
         )

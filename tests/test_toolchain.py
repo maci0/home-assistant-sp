@@ -33,7 +33,9 @@ def _declared_python_versions() -> dict[str, str]:
     return {
         ".python-version": PINNED,
         "requires-python": REQUIRES_PYTHON.group(1),
-        "tool.ty.environment.python-version": PYPROJECT["tool"]["ty"]["environment"]["python-version"],
+        "tool.ty.environment.python-version": PYPROJECT["tool"]["ty"]["environment"][
+            "python-version"
+        ],
         "tool.ruff.target-version": f"{RUFF_TARGET.group(1)}.{RUFF_TARGET.group(2)}",
     }
 
