@@ -83,8 +83,9 @@ Each row was read against the code, not taken from a claim.
 | HTTPS responses from the four SP Group hosts and the Auth0 tenant | Remote input, parsed | `const.py:13`, `const.py:14`, `const.py:15`, `const.py:58` |
 | CI on pull request and on push | Build-time input | `.github/workflows/ci.yml:3`, `.github/workflows/validate.yml:3` |
 
-There is no listener, no webhook, no service call, no file upload parser, and
-no message consumer in this repository. The remote bodies are parsed by the
+The `sp_group.get_half_hours` action returns archived half-hour readings to any
+HA user (R3). There is no listener, no webhook, no file upload parser, and no
+message consumer in this repository. The remote bodies are parsed by the
 client and mapper; both are size-capped at the transport and type-checked at
 every field (`_parse_premise`, `client.py:828`).
 
@@ -103,7 +104,8 @@ every field (`_parse_premise`, `client.py:828`).
    per-field type checks.
 4. **Process to Home Assistant storage and recorder.** Tokens are written to the
    config entry, and readings to long-term statistics, which any HA user with
-   database access can query (R1, R3).
+   database access can query (R1, R3). Half-hour readings go to a private file
+   in `.storage`, never to `www/`, which HA serves without a login.
 5. **Repository to the operator's install.** HACS distributes this code
    (`hacs.json`), and CI runs pull-request code (`.github/workflows/ci.yml:4`).
    The component has no runtime third-party dependencies (`pyproject.toml:9`),

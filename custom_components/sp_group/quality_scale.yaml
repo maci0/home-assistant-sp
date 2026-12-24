@@ -1,7 +1,5 @@
 rules:
-  action-setup:
-    status: exempt
-    comment: No custom service actions; polling uses the coordinator and homeassistant.update_entity.
+  action-setup: done
   appropriate-polling: done
   brands: done
   common-modules: done
@@ -12,9 +10,7 @@ rules:
   dependency-transparency:
     status: exempt
     comment: No third-party Python requirements; stdlib urllib only.
-  docs-actions:
-    status: exempt
-    comment: No custom service actions.
+  docs-actions: done
   docs-conditions:
     status: exempt
     comment: No device automations.

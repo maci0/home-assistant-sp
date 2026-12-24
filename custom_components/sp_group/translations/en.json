@@ -148,6 +148,9 @@
     },
     "usage_failed": {
       "message": "Could not fetch usage from SP Group: {error}"
+    },
+    "entry_not_loaded": {
+      "message": "The selected SP Group account is not loaded."
     }
   },
   "options": {
@@ -157,6 +160,26 @@
         "description": "Optional fixed electricity price. When set, an 'SP Group electricity cost' statistic is written for the Energy dashboard (pick it under 'Use an entity tracking the total costs'). Leave empty to disable.",
         "data": {
           "electricity_price": "Electricity price (SGD per kWh, incl. GST)"
+        }
+      }
+    }
+  },
+  "services": {
+    "get_half_hours": {
+      "name": "Get half-hour readings",
+      "description": "Returns archived half-hourly electricity readings.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Account",
+          "description": "The SP Group account to read."
+        },
+        "start": {
+          "name": "Start",
+          "description": "Earliest slot to return. Leave empty to start at the oldest."
+        },
+        "end": {
+          "name": "End",
+          "description": "Return slots that start before this time. Leave empty for no limit."
         }
       }
     }

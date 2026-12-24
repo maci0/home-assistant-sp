@@ -376,11 +376,6 @@ def extra_attributes(
                     attrs["last_interval_kwh"] = last_slot.amount
                 return _omit_none(attrs)
         if key == SENSOR_KEY_ELECTRICITY_HOUR:
-            # Long-term statistics are hourly-aligned (Home Assistant
-            # rejects external statistics starting mid-hour), so the
-            # half-hour detail behind the portal's table has no statistic
-            # to live in. It rides along on the entity instead: a card
-            # templates ``recent_slots`` into the portal's 30-minute view.
             attrs["recent_slots"] = recent_slots(view.slots, now, RECENT_SLOTS_HOURS)
     elif key in {SENSOR_KEY_WATER, SENSOR_KEY_WATER_LAST}:
         series = usage.water

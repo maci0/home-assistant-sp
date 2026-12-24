@@ -11,17 +11,63 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .const import CONF_PASSWORD, translated_error
+from .const import CONF_PASSWORD, DOMAIN, SERVICE_GET_HALF_HOURS, translated_error
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
-    from homeassistant.core import HomeAssistant
+    from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse
+    from homeassistant.helpers.typing import ConfigType
 
     from .coordinator import SpGroupCoordinator
 
     type SpGroupConfigEntry = ConfigEntry[SpGroupCoordinator]
 
 PLATFORMS = ["sensor"]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the action that reads the half-hour archive."""
+    import voluptuous as vol
+    from homeassistant.core import SupportsResponse
+    from homeassistant.helpers import config_validation as cv
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_GET_HALF_HOURS,
+        _async_get_half_hours,
+        schema=vol.Schema(
+            {
+                vol.Required("config_entry_id"): cv.string,
+                vol.Optional("start"): cv.datetime,
+                vol.Optional("end"): cv.datetime,
+            }
+        ),
+        supports_response=SupportsResponse.ONLY,
+    )
+    return True
+
+
+async def _async_get_half_hours(call: ServiceCall) -> ServiceResponse:
+    from homeassistant.config_entries import ConfigEntryState
+    from homeassistant.exceptions import ServiceValidationError
+    from homeassistant.util import dt as dt_util
+
+    entry = call.hass.config_entries.async_get_entry(call.data["config_entry_id"])
+    if (
+        entry is None
+        or entry.domain != DOMAIN
+        or entry.state is not ConfigEntryState.LOADED
+    ):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="entry_not_loaded"
+        )
+    start = call.data.get("start")
+    end = call.data.get("end")
+    slots = await entry.runtime_data.async_half_hours(
+        None if start is None else dt_util.as_utc(start),
+        None if end is None else dt_util.as_utc(end),
+    )
+    return {"slots": slots}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SpGroupConfigEntry) -> bool:
@@ -74,6 +120,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SpGroupConfigEntry) -> b
 async def async_unload_entry(hass: HomeAssistant, entry: SpGroupConfigEntry) -> bool:
     await entry.runtime_data.async_stop_stats_import()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: SpGroupConfigEntry) -> None:
+    from .coordinator import half_hour_store
+
+    await half_hour_store(hass, entry).async_remove()
 
 
 async def _async_entry_updated(hass: HomeAssistant, entry: SpGroupConfigEntry) -> None:

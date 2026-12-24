@@ -8,19 +8,19 @@ import time
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from . import archive
 from .client import AuthError, SpGroupClient, UsageError, session_entry_data
 from .const import (
-    AMI_ARCHIVE_FILENAME,
-    AMI_ARCHIVE_SUBDIR,
+    AMI_ARCHIVE_VERSION,
     CONF_ACCESS_TOKEN,
     CONF_ELECTRICITY_PRICE,
     CONF_ID_TOKEN,
@@ -77,6 +77,21 @@ def _amount(point: PeriodReading) -> float:
     return point.amount
 
 
+def half_hour_store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, Any]]:
+    """The entry's half-hour archive, readable only by the Home Assistant user.
+
+    Not under ``www/``: Home Assistant serves that directory without a login,
+    and half-hourly consumption shows when a home is occupied.
+    """
+    return Store(
+        hass,
+        AMI_ARCHIVE_VERSION,
+        f"{DOMAIN}.{entry.entry_id}.half_hours",
+        private=True,
+        atomic_writes=True,
+    )
+
+
 class SpGroupCoordinator(DataUpdateCoordinator[UsageReadings]):
     def __init__(
         self, hass: HomeAssistant, client: SpGroupClient, entry: ConfigEntry
@@ -102,8 +117,10 @@ class SpGroupCoordinator(DataUpdateCoordinator[UsageReadings]):
         self._imported_premise: str | None = None
         self._imported_points: dict[str, dict[datetime, float]] = {}
         self._electricity_history_loaded = False
-        # In-memory mirror of the half-hour archive file, loaded on first use.
-        self._ami_archive: archive.SlotMap | None = None
+        self._archive_store = half_hour_store(hass, entry)
+        self._archive_lock = asyncio.Lock()
+        # Slots by premise id, loaded from the store on first use.
+        self._archive: dict[str, archive.SlotMap] | None = None
         self._spec_cache = UsageViewCache()
         self._now = self.client.clock.now()
 
@@ -203,13 +220,13 @@ class SpGroupCoordinator(DataUpdateCoordinator[UsageReadings]):
             )
         self._persist_session_if_changed()
         self._schedule_stats_import()
-        # Archive the half-hour slots this poll fetched. Long-term statistics
-        # are hour-aligned, so this file is the only durable home for the
-        # 30-minute detail; an archive failure must not take the poll down.
+        # An archive failure must not take the poll down.
         try:
             await self._async_archive_ami(usage)
         except Exception:
-            _LOGGER.exception("failed to archive half-hourly AMI slots")
+            _LOGGER.exception(
+                "failed to archive half-hour readings for %s", self.entry.title
+            )
         return usage
 
     @staticmethod
@@ -261,44 +278,39 @@ class SpGroupCoordinator(DataUpdateCoordinator[UsageReadings]):
             self.async_import_billed_history()
         )
 
-    def _archive_path(self) -> str:
-        """Where the half-hour archive lives, inside www/ for the viewer page."""
-        return self.hass.config.path(AMI_ARCHIVE_SUBDIR, AMI_ARCHIVE_FILENAME)
+    async def _async_load_archive(self) -> dict[str, archive.SlotMap]:
+        """The archive, read from storage once. Call with the lock held.
 
-    def _load_ami_archive(self) -> archive.SlotMap:
-        """Read the archive once; a corrupt file is parked, never fatal."""
-        try:
-            return archive.load(self._archive_path())
-        except FileNotFoundError:
-            return {}
-        except (OSError, ValueError):
-            archive.set_aside(self._archive_path())
-            _LOGGER.warning(
-                "30-minute archive was unreadable; moved it aside and starting fresh"
-            )
-            return {}
+        Home Assistant sets a file that is not JSON aside and reports it as
+        missing. Content that parses to anything unexpected raises instead, so
+        a poll never overwrites it.
+        """
+        if self._archive is None:
+            raw = await self._archive_store.async_load()
+            self._archive = {} if raw is None else archive.parse(raw)
+        return self._archive
 
     async def _async_archive_ami(self, usage: UsageReadings) -> None:
-        """Fold this poll's half-hour slots into the durable archive file.
-
-        Only slots the feed has actually filled are archived; trailing zeros
-        are placeholders. SP revising a slot replaces its stored value, so the
-        file converges on what the portal shows and survives years of polls.
-        """
+        """Merge this poll's half-hour slots into the archive."""
         items = trim_unreported(usage.ami_hourly)
         if not items:
             return
-        if self._ami_archive is None:
-            self._ami_archive = await self.hass.async_add_executor_job(
-                self._load_ami_archive
-            )
-        merged, changed = archive.merge(self._ami_archive, items)
-        if not changed:
-            return
-        await self.hass.async_add_executor_job(
-            archive.save, self._archive_path(), merged, self.now
-        )
-        self._ami_archive = merged
+        async with self._archive_lock:
+            premises = await self._async_load_archive()
+            merged, changed = archive.merge(premises.get(usage.premise_id, {}), items)
+            if not changed:
+                return
+            updated = {**premises, usage.premise_id: merged}
+            await self._archive_store.async_save({"premises": updated})
+            self._archive = updated
+
+    async def async_half_hours(
+        self, start: datetime | None, end: datetime | None
+    ) -> list[dict[str, str | float]]:
+        """Archived slots of the current premise in ``[start, end)``."""
+        async with self._archive_lock:
+            premises = await self._async_load_archive()
+        return archive.select(premises.get(self.data.premise_id, {}), start, end)
 
     async def async_import_billed_history(self) -> None:
         """Write billed period totals into recorder long-term statistics."""

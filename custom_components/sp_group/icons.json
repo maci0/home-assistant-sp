@@ -68,5 +68,10 @@
         "default": "mdi:tag-outline"
       }
     }
+  },
+  "services": {
+    "get_half_hours": {
+      "service": "mdi:table-clock"
+    }
   }
 }

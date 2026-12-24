@@ -1,90 +1,71 @@
-"""Durable accumulation of SP's half-hourly AMI slots.
+"""Merging and reading the archive of SP's half-hourly AMI slots.
 
-Home Assistant's long-term statistics are hour-aligned, so the 30-minute rows
-the SP portal lists have no statistic to live in, and SP's own half-hour window
-only reaches back ``AMI_HALF_HOUR_DAYS`` days. Every poll's slots are therefore
-merged into one JSON file that keeps growing: the file, not the recorder, is
-what a viewer page (or a spreadsheet) reads years later.
-
-One file per Home Assistant instance. A second SP account would need its own,
-since slots are keyed by start time alone.
-
-The module is deliberately free of Home Assistant and domain imports so the
-file logic can be tested on its own; callers pass ``PeriodReading``-like items
-(anything with ``.start`` and ``.amount``).
+Long-term statistics are hour-aligned and SP serves half-hours for only
+``AMI_HALF_HOUR_DAYS`` days, so the coordinator keeps every slot it has seen in
+Home Assistant's private storage. This module holds the parts that need no
+Home Assistant import.
 """
 
 from __future__ import annotations
 
-import json
-import os
-from collections.abc import Iterable
-from contextlib import suppress
+import math
+from collections.abc import Iterable, Mapping
 from datetime import datetime
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:  # typing only, never executed at runtime
-    from .models import PeriodReading
+from .models import PeriodReading
 
-SlotMap = dict[str, float]
+type SlotMap = dict[str, float]
 
 
-def slot_key(item: PeriodReading) -> str:
-    """The archive key of a slot: its start as an ISO-8601 string."""
-    return item.start.isoformat()
+def parse(raw: object) -> dict[str, SlotMap]:
+    """Stored slots by premise id. Raises ``ValueError`` on any other content."""
+    premises = raw.get("premises") if isinstance(raw, Mapping) else None
+    if not isinstance(premises, Mapping):
+        raise ValueError("archive holds no premises object")
+    parsed: dict[str, SlotMap] = {}
+    for premise_id, slots in premises.items():
+        if not isinstance(slots, Mapping):
+            raise ValueError("archive holds a premise without slots")
+        parsed[str(premise_id)] = {
+            _checked_key(key): _checked_amount(value) for key, value in slots.items()
+        }
+    return parsed
 
 
-def load(path: str) -> SlotMap:
-    """Read the archive file.
+def _checked_key(key: object) -> str:
+    if not isinstance(key, str) or datetime.fromisoformat(key).tzinfo is None:
+        raise ValueError("archive holds a slot without a UTC offset")
+    return key
 
-    Raises ``FileNotFoundError`` when the file does not exist yet and
-    ``ValueError`` when it holds something other than a slots object, so the
-    caller can tell a first run from a corrupt one.
-    """
-    with open(path, encoding="utf-8") as handle:
-        doc = json.load(handle)
-    slots = doc.get("slots") if isinstance(doc, dict) else None
-    if not isinstance(slots, dict):
-        raise ValueError("archive holds no slots object")
-    return {str(key): float(value) for key, value in slots.items()}
+
+def _checked_amount(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError("archive holds a non-numeric amount")
+    if not math.isfinite(value):
+        raise ValueError("archive holds a non-finite amount")
+    return float(value)
 
 
 def merge(
-    existing: SlotMap, items: Iterable[PeriodReading]
+    existing: Mapping[str, float], items: Iterable[PeriodReading]
 ) -> tuple[SlotMap, bool]:
-    """Fold one poll's slots into the archive; report whether anything moved.
+    """Add one poll's slots; report whether anything changed.
 
-    Keyed by start time, so a slot SP revises replaces its earlier value and a
-    slot already archived is skipped. The keys are ISO-8601 at one fixed
-    offset, which sorts the same way the chronology does.
+    Slots are keyed by start time, so a value SP revises replaces the old one.
     """
     merged = dict(existing)
-    changed = False
-    for item in sorted(items, key=lambda slot: slot.start):
-        key = slot_key(item)
-        if merged.get(key) != item.amount:
-            merged[key] = item.amount
-            changed = True
-    return merged, changed
+    for item in items:
+        merged[item.start.isoformat()] = item.amount
+    return merged, merged != existing
 
 
-def save(path: str, slots: SlotMap, when: datetime) -> None:
-    """Write the archive atomically: temp file first, then replace."""
-    directory = os.path.dirname(path)
-    if directory:
-        os.makedirs(directory, exist_ok=True)
-    temp = f"{path}.tmp"
-    doc = {
-        "updated": when.isoformat(),
-        "count": len(slots),
-        "slots": {key: slots[key] for key in sorted(slots)},
-    }
-    with open(temp, "w", encoding="utf-8") as handle:
-        json.dump(doc, handle, separators=(",", ":"))
-    os.replace(temp, path)
-
-
-def set_aside(path: str) -> None:
-    """Move an unreadable file aside, ignoring one that is already gone."""
-    with suppress(OSError):
-        os.replace(path, f"{path}.corrupt")
+def select(
+    slots: Mapping[str, float], start: datetime | None, end: datetime | None
+) -> list[dict[str, str | float]]:
+    """Slots with ``start <= slot < end``, oldest first."""
+    rows = sorted((datetime.fromisoformat(key), key) for key in slots)
+    return [
+        {"start": key, "kwh": slots[key]}
+        for at, key in rows
+        if (start is None or at >= start) and (end is None or at < end)
+    ]

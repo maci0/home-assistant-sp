@@ -105,9 +105,33 @@ Only the **Account** sensor carries the premise identifiers: `premise_id`,
 `utilities`, `ami_elec`, `retailer_name`. Usage sensors add `last_period`, `last_period_amount`,
 `period_count`, `average_consumption`, `comparison`; **Electricity cumulative**
 adds `ami_half_hour_count`, `ami_daily_count`, `today_kwh`, `last_interval`,
-`last_interval_kwh`.
+`last_interval_kwh`. **Electricity last hour** adds `recent_slots`, the
+half-hour readings of the last 72 hours; the recorder does not store that list.
 
 Reconfigure the entry if the password changes. Reauth starts when the stored session is rejected.
+
+## Half-hour history
+
+Home Assistant's long-term statistics are hourly, and SP serves half-hour
+readings for only 31 days. The integration keeps every half-hour reading it
+receives, per account and premise, in Home Assistant's `.storage` directory.
+The file is included in backups, grows without a limit (roughly 0.6 MB a year)
+and is deleted when the SP Group entry is removed.
+
+Read it with the `sp_group.get_half_hours` action, from a script, a card or
+**Developer tools > Actions**:
+
+```yaml
+action: sp_group.get_half_hours
+data:
+  config_entry_id: <your entry>
+  start: "2026-12-01 00:00:00"
+  end: "2026-12-02 00:00:00"
+response_variable: usage
+```
+
+`usage.slots` is a list of `start` and `kwh`, oldest first. `start` and `end`
+are optional, and `end` is exclusive.
 
 ## Poll
 
@@ -263,6 +287,7 @@ them may import homeassistant:
 | `const` | nothing | Hosts, paths, Auth0 and AMI constants, sensor keys |
 | `models` | `const` | Frozen dataclasses for one poll's readings |
 | `history` | `const`, `models` | Folds periods into hourly, monthly, and cost series for the recorder |
+| `archive` | `models` | Merges and reads the half-hour archive |
 | `mapper` | `const`, `models`, `history` | Turns `UsageReadings` into `SensorSpec` values and attributes |
 | `client` | `const`, `models` | Auth0 login, MFA, and every HTTP read |
 

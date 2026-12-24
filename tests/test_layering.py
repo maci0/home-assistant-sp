@@ -13,6 +13,7 @@ PACKAGE = Path(__file__).resolve().parent.parent / "custom_components" / "sp_gro
 ALLOWED_SIBLINGS = {
     "const": set(),
     "models": {"const"},
+    "archive": {"models"},
     "history": {"const", "models"},
     "mapper": {"const", "models", "history"},
     "client": {"const", "models"},
