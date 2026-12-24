@@ -16,8 +16,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from . import archive
 from .client import AuthError, SpGroupClient, UsageError, session_entry_data
 from .const import (
+    AMI_ARCHIVE_FILENAME,
+    AMI_ARCHIVE_SUBDIR,
     CONF_ACCESS_TOKEN,
     CONF_ELECTRICITY_PRICE,
     CONF_ID_TOKEN,
@@ -48,6 +51,7 @@ from .history import (
     external_statistic_id,
     monthly_bill_points,
     reconciled_cumulative_points,
+    trim_unreported,
 )
 from .mapper import (
     SensorSpec,
@@ -98,6 +102,8 @@ class SpGroupCoordinator(DataUpdateCoordinator[UsageReadings]):
         self._imported_premise: str | None = None
         self._imported_points: dict[str, dict[datetime, float]] = {}
         self._electricity_history_loaded = False
+        # In-memory mirror of the half-hour archive file, loaded on first use.
+        self._ami_archive: archive.SlotMap | None = None
         self._spec_cache = UsageViewCache()
         self._now = self.client.clock.now()
 
@@ -197,6 +203,13 @@ class SpGroupCoordinator(DataUpdateCoordinator[UsageReadings]):
             )
         self._persist_session_if_changed()
         self._schedule_stats_import()
+        # Archive the half-hour slots this poll fetched. Long-term statistics
+        # are hour-aligned, so this file is the only durable home for the
+        # 30-minute detail; an archive failure must not take the poll down.
+        try:
+            await self._async_archive_ami(usage)
+        except Exception:
+            _LOGGER.exception("failed to archive half-hourly AMI slots")
         return usage
 
     @staticmethod
@@ -247,6 +260,45 @@ class SpGroupCoordinator(DataUpdateCoordinator[UsageReadings]):
         self._stats_task = self.hass.async_create_task(
             self.async_import_billed_history()
         )
+
+    def _archive_path(self) -> str:
+        """Where the half-hour archive lives, inside www/ for the viewer page."""
+        return self.hass.config.path(AMI_ARCHIVE_SUBDIR, AMI_ARCHIVE_FILENAME)
+
+    def _load_ami_archive(self) -> archive.SlotMap:
+        """Read the archive once; a corrupt file is parked, never fatal."""
+        try:
+            return archive.load(self._archive_path())
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError):
+            archive.set_aside(self._archive_path())
+            _LOGGER.warning(
+                "30-minute archive was unreadable; moved it aside and starting fresh"
+            )
+            return {}
+
+    async def _async_archive_ami(self, usage: UsageReadings) -> None:
+        """Fold this poll's half-hour slots into the durable archive file.
+
+        Only slots the feed has actually filled are archived; trailing zeros
+        are placeholders. SP revising a slot replaces its stored value, so the
+        file converges on what the portal shows and survives years of polls.
+        """
+        items = trim_unreported(usage.ami_hourly)
+        if not items:
+            return
+        if self._ami_archive is None:
+            self._ami_archive = await self.hass.async_add_executor_job(
+                self._load_ami_archive
+            )
+        merged, changed = archive.merge(self._ami_archive, items)
+        if not changed:
+            return
+        await self.hass.async_add_executor_job(
+            archive.save, self._archive_path(), merged, self.now
+        )
+        self._ami_archive = merged
 
     async def async_import_billed_history(self) -> None:
         """Write billed period totals into recorder long-term statistics."""

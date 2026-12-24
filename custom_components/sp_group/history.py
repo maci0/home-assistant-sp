@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Protocol
 
 from .const import DOMAIN
@@ -183,3 +183,22 @@ def merge_ami_periods(
     ]
     merged.extend(hourly)
     return tuple(sorted(merged, key=lambda item: item.start))
+
+
+def recent_slots(
+    slots: tuple[PeriodReading, ...], now: datetime, hours: int
+) -> list[dict[str, str | float]]:
+    """The newest ``hours`` of 30-minute slots, oldest first, as dicts.
+
+    SP publishes AMI in delayed batches and Home Assistant rejects external
+    statistics that start mid-hour, so the half-hour detail the web portal
+    lists has no statistic to live in. Exposing the raw slots as an entity
+    attribute lets a dashboard card render that table from data the client
+    already fetched, without a second API round-trip.
+    """
+    cutoff = now - timedelta(hours=hours)
+    return [
+        {"start": item.start.isoformat(), "kwh": item.amount}
+        for item in sorted(slots, key=lambda slot: slot.start)
+        if item.start >= cutoff
+    ]

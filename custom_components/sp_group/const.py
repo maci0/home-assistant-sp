@@ -43,6 +43,19 @@ AMI_GROUPED_BY_DAILY = "month"
 AMI_HALF_HOUR_DAYS = 31
 AMI_DAILY_MONTHS = 13
 AMI_DATE_FORMAT = "%Y%m%d%H%M%S"
+# How much of the half-hourly AMI series the electricity_last_hour sensor
+# exposes as its ``recent_slots`` attribute. Home Assistant's long-term
+# statistics are hourly-aligned (external statistics starting mid-hour are
+# rejected), so the web portal's 30-minute table can only be rendered from
+# entity data. 72 hours keeps ~145 short dicts per state record.
+RECENT_SLOTS_HOURS = 72
+
+# Durable home of the half-hourly series. Long-term statistics are hour-aligned
+# and SP's own window only reaches back AMI_HALF_HOUR_DAYS days, so every poll's
+# slots are merged into one JSON file that keeps growing for years. Under www/
+# so the bundled viewer page (www/sp_group/index.html) can fetch it directly.
+AMI_ARCHIVE_SUBDIR = "www/sp_group"
+AMI_ARCHIVE_FILENAME = "30min.json"
 
 AUTH0_CLIENT_ID = "z1tl6I1V6HI201ule9tmSALb97hw8Biu"
 AUTH0_AUDIENCE = "https://profile.up.spdigital.sg/"

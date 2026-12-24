@@ -18,6 +18,7 @@ from .const import (
     GOAL_KIND_WATER,
     METER_UTILITY_ELECTRICITY,
     METER_UTILITY_WATER,
+    RECENT_SLOTS_HOURS,
     SENSOR_KEY_ACCOUNT,
     SENSOR_KEY_AMOUNT_DUE,
     SENSOR_KEY_BILL_DELIVERY,
@@ -58,7 +59,7 @@ from .const import (
     UNIT_SGD,
     fold_text,
 )
-from .history import fold_half_hours, merge_ami_periods, trim_unreported
+from .history import fold_half_hours, merge_ami_periods, recent_slots, trim_unreported
 from .models import SG_TZ, FcuInfo, PeriodReading, UsageReadings, UtilitySeries
 
 
@@ -374,6 +375,13 @@ def extra_attributes(
                     attrs["last_interval"] = last_slot.start.isoformat()
                     attrs["last_interval_kwh"] = last_slot.amount
                 return _omit_none(attrs)
+        if key == SENSOR_KEY_ELECTRICITY_HOUR:
+            # Long-term statistics are hourly-aligned (Home Assistant
+            # rejects external statistics starting mid-hour), so the
+            # half-hour detail behind the portal's table has no statistic
+            # to live in. It rides along on the entity instead: a card
+            # templates ``recent_slots`` into the portal's 30-minute view.
+            attrs["recent_slots"] = recent_slots(view.slots, now, RECENT_SLOTS_HOURS)
     elif key in {SENSOR_KEY_WATER, SENSOR_KEY_WATER_LAST}:
         series = usage.water
     elif key in {SENSOR_KEY_GAS, SENSOR_KEY_GAS_LAST}:
