@@ -43,6 +43,12 @@ AMI_GROUPED_BY_DAILY = "month"
 AMI_HALF_HOUR_DAYS = 31
 AMI_DAILY_MONTHS = 13
 AMI_DATE_FORMAT = "%Y%m%d%H%M%S"
+# Hours of half-hour slots the electricity_last_hour sensor carries in its
+# recent_slots attribute. Long-term statistics reject a start inside the hour.
+RECENT_SLOTS_HOURS = 72
+# Storage format of the half-hour archive.
+AMI_ARCHIVE_VERSION = 1
+SERVICE_GET_HALF_HOURS = "get_half_hours"
 
 AUTH0_CLIENT_ID = "z1tl6I1V6HI201ule9tmSALb97hw8Biu"
 AUTH0_AUDIENCE = "https://profile.up.spdigital.sg/"

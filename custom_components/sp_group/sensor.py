@@ -53,6 +53,9 @@ async def async_setup_entry(
 class SpGroupSensor(CoordinatorEntity[SpGroupCoordinator], SensorEntity):
     _attr_has_entity_name = True
     _attr_attribution = ATTRIBUTION
+    # The archive keeps these readings, so the recorder need not store the
+    # whole list again with every state.
+    _unrecorded_attributes = frozenset({"recent_slots"})
     # CoordinatorEntity comes from Home Assistant and is untyped here, so state
     # the coordinator type it stores rather than reading it back as Any.
     coordinator: SpGroupCoordinator

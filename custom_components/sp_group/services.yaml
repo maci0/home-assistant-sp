@@ -1,0 +1,13 @@
+get_half_hours:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: sp_group
+    start:
+      selector:
+        datetime:
+    end:
+      selector:
+        datetime:

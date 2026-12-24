@@ -347,17 +347,23 @@ def test_the_interval_sensors_carry_the_billed_series_attributes() -> None:
     """Today and last hour are electricity entities: same attributes as the rest.
 
     They read the same utility series as the main sensor, so they advertise the
-    same billed-period attributes rather than an empty set.
+    same billed-period attributes rather than an empty set. Last hour adds the
+    half-hour readings behind it.
     """
     usage = _usage_with()
+    billed = extra_attributes(usage, SENSOR_KEY_ELECTRICITY_LAST, FIXED_NOW)
+    assert billed["period_count"] == len(usage.electricity_periods)
 
-    for key in (SENSOR_KEY_ELECTRICITY_TODAY, SENSOR_KEY_ELECTRICITY_HOUR):
-        assert extra_attributes(usage, key, FIXED_NOW) == extra_attributes(
-            usage, SENSOR_KEY_ELECTRICITY_LAST, FIXED_NOW
-        )
-        assert extra_attributes(usage, key, FIXED_NOW)["period_count"] == len(
-            usage.electricity_periods
-        )
+    assert extra_attributes(usage, SENSOR_KEY_ELECTRICITY_TODAY, FIXED_NOW) == billed
+    assert extra_attributes(usage, SENSOR_KEY_ELECTRICITY_HOUR, FIXED_NOW) == {
+        **billed,
+        "recent_slots": [
+            {"start": "2026-08-02T00:00:00+08:00", "kwh": 0.4},
+            {"start": "2026-08-02T00:30:00+08:00", "kwh": 0.6},
+            {"start": "2026-08-02T01:00:00+08:00", "kwh": 0.5},
+            {"start": "2026-08-02T01:30:00+08:00", "kwh": 0.5},
+        ],
+    }
 
 
 def test_amount_due_unit_follows_the_payable_currency() -> None:
